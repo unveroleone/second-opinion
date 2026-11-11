@@ -466,10 +466,10 @@ server.registerTool(
     } else {
       parts.push(
         "Custom models: none configured. Add entries to ~/.copilot-mcp/models.json, e.g.:\n" +
-          '{\n  "models": [{\n    "name": "deepseek-v4-pro",\n    "description": "DeepSeek V4 Pro (BYOK)",\n' +
+          '{\n  "models": [{\n    "name": "deepseek-flash",\n    "description": "DeepSeek Flash (BYOK)",\n' +
           '    "env": {\n      "COPILOT_PROVIDER_BASE_URL": "https://api.deepseek.com/v1",\n' +
           '      "COPILOT_PROVIDER_TYPE": "openai",\n      "COPILOT_PROVIDER_API_KEY": "sk-...",\n' +
-          '      "COPILOT_MODEL": "deepseek-v4-pro"\n    }\n  }]\n}',
+          '      "COPILOT_MODEL": "deepseek-flash"\n    }\n  }]\n}',
       );
     }
 

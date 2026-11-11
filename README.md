@@ -255,13 +255,13 @@ Add providers to `~/.copilot-mcp/models.json`:
 {
   "models": [
     {
-      "name": "deepseek-v4-pro",
-      "description": "DeepSeek V4 Pro (BYOK)",
+      "name": "deepseek-flash",
+      "description": "DeepSeek Flash (BYOK)",
       "env": {
         "COPILOT_PROVIDER_BASE_URL": "https://api.deepseek.com/v1",
         "COPILOT_PROVIDER_TYPE": "openai",
         "COPILOT_PROVIDER_API_KEY": "sk-...",
-        "COPILOT_MODEL": "deepseek-v4-pro"
+        "COPILOT_MODEL": "deepseek-flash"
       }
     }
   ]
