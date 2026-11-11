@@ -165,8 +165,9 @@ Behavior worth knowing:
 - While a turn runs, the server sends MCP progress notifications for tool calls and messages.
 - Cancelling the tool call, a timeout, or a client disconnect kills the whole Copilot process
   tree.
-- The response ends with the files Copilot modified, the premium requests it used and the review
-  attempt id.
+- The response ends with the files Copilot modified, the premium requests this turn used and the
+  review attempt id. Copilot reports usage as a running total for the session, so the bridge
+  subtracts the previous total.
 
 ### record_review_triage
 
@@ -176,7 +177,9 @@ Stores the calling agent's decision on each finding, keyed by the attempt id fro
 `decisionsChanged`.
 
 The record is labeled as the implementing agent's opinion. It says what the agent chose to do,
-not whether the finding was correct.
+not whether the finding was correct. Calling it again for the same attempt records a correction:
+the new record lists the ones it replaces in `supersedes`, so the latest record wins. A plan
+review triaged without `planBefore` or `planAfter` gets a warning.
 
 ### list_copilot_models
 
@@ -210,11 +213,16 @@ so you can measure what reviews find. Nothing leaves your machine.
 | File | Contents |
 | --- | --- |
 | `start.json` | Written before Copilot launches: session, client, requested model and review target |
-| `end.json` | Outcome, duration, observed model and reported usage. Missing means the run was interrupted |
+| `end.json` | Outcome, duration, observed model and usage. Missing means the run was interrupted |
 | `prompt.txt` | The prompt |
 | `response.txt`, `final.txt` | All assistant messages, and the last one on its own |
 | `target.patch` | Uncommitted changes and small untracked text files at the start of the run |
 | `triage-*.json` | Records from `record_review_triage` |
+
+In `end.json`, `premiumRequests` is what this attempt used and `sessionPremiumRequests` is
+Copilot's running total for the session. `premiumRequests` is null when the previous total is
+unknown. In `start.json`, `author.model` is normalized to Copilot's model spelling
+(`claude-opus-5-5` becomes `claude-opus-5.5`) and `author.declared` keeps what the caller sent.
 
 The directory is readable only by your user. Secrets that match common token formats are redacted,
 and `.env`, `.pem` and `.key` files are left out of the patch. Redaction is best effort, so treat

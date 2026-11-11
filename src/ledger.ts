@@ -4,6 +4,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   writeFileSync,
@@ -19,7 +20,9 @@ import type { CopilotCallResult } from "./copilot.js";
 //   ~/.copilot-mcp/ledger/attempts/<id>/triage-*.json  the calling agent's opinion
 // Prompts, responses and the reviewed patch sit next to them, after best-effort scrubbing.
 
-const SCHEMA_VERSION = 1;
+// 2: premiumRequests is per attempt, sessionPremiumRequests holds Copilot's running total,
+// and author.model is normalized with the raw value kept in author.declared.
+const SCHEMA_VERSION = 2;
 const GIT_TIMEOUT_MS = 10_000;
 const MAX_DIFF_BYTES = 20 * 1024 * 1024;
 const MAX_UNTRACKED_FILE_BYTES = 256 * 1024;
@@ -202,11 +205,34 @@ function classifyError(result: CopilotCallResult): string | null {
   return "other";
 }
 
+// Copilot reports usage as a running total for the whole session, so one turn's cost is the
+// difference to the previous total. Null when either side is unknown or the total went down.
+export function premiumForTurn(
+  total: number | null,
+  priorTotal: number | null,
+): number | null {
+  if (total === null || priorTotal === null) return null;
+  const used = total - priorTotal;
+  return used >= 0 ? Math.round(used * 1000) / 1000 : null;
+}
+
+// Callers name the same model in different ways ("claude-opus-5-5" from the Anthropic API,
+// "claude-opus-5.5" from Copilot). Use Copilot's spelling so authors and reviewers share one
+// namespace.
+export function normalizeModelId(id: string): string {
+  return id
+    .trim()
+    .toLowerCase()
+    .replace(/^(claude-[a-z]+-\d+)-(\d+)$/, "$1.$2");
+}
+
 export interface AttemptMeta {
   session: string;
   workdir: string;
   client: { name: string; version: string } | null;
   priorTurns: number;
+  // The session's running premium total before this turn: 0 for a new session, null if unknown.
+  priorPremiumTotal: number | null;
   copilotSessionId: string | null;
   prompt: string;
   requestedModel: string | null;
@@ -254,6 +280,7 @@ export async function beginAttempt(meta: AttemptMeta): Promise<Attempt> {
         if (result.text) writeAtomic(join(dir, "response.txt"), scrub(result.text));
         if (result.finalText) writeAtomic(join(dir, "final.txt"), scrub(result.finalText));
 
+        const sessionTotal = result.premiumRequestsReported ? result.premiumRequests : null;
         const interrupted = result.timedOut || result.aborted || result.exitCode !== 0;
         const failed = interrupted || result.sessionError !== null;
         writeJson(join(dir, "end.json"), {
@@ -274,8 +301,9 @@ export async function beginAttempt(meta: AttemptMeta): Promise<Attempt> {
           errorMessage: result.sessionError ? scrub(result.sessionError.message) : null,
           observedModel: result.model,
           copilotSessionId: result.sessionId,
-          // Null means Copilot reported no usage, which is not the same as zero.
-          premiumRequests: result.premiumRequestsReported ? result.premiumRequests : null,
+          // Null means unknown, which is not the same as zero.
+          premiumRequests: premiumForTurn(sessionTotal, meta.priorPremiumTotal),
+          sessionPremiumRequests: sessionTotal,
           filesModified: result.filesModified,
           responseChars: result.text.length,
           finalChars: result.finalText.length,
@@ -302,6 +330,7 @@ export async function beginAttempt(meta: AttemptMeta): Promise<Attempt> {
           observedModel: null,
           copilotSessionId: null,
           premiumRequests: null,
+          sessionPremiumRequests: null,
           filesModified: [],
           responseChars: 0,
           finalChars: 0,
@@ -339,7 +368,13 @@ export async function beginAttempt(meta: AttemptMeta): Promise<Attempt> {
       episode: meta.episode,
       pass: meta.pass,
       // Declared by the caller. The bridge cannot verify who wrote the reviewed work.
-      author: meta.author ? { model: meta.author, source: "caller-declared" } : null,
+      author: meta.author
+        ? {
+            model: normalizeModelId(meta.author),
+            declared: meta.author,
+            source: "caller-declared",
+          }
+        : null,
       promptSha256: sha256(meta.prompt),
       promptChars: meta.prompt.length,
       target: snapshot.identity,
@@ -368,14 +403,47 @@ export interface TriageInput {
   client: { name: string; version: string } | null;
 }
 
-// Appends a triage record; returns false when the attempt id is unknown.
-export function recordTriage(input: TriageInput): boolean {
+export interface TriageResult {
+  // Earlier triage records for this attempt that this one replaces.
+  supersedes: string[];
+  warnings: string[];
+}
+
+// Appends a triage record; returns null when the attempt id is unknown. A later record for
+// the same attempt is a correction and replaces the earlier ones.
+export function recordTriage(input: TriageInput): TriageResult | null {
   const dir = attemptDir(input.attemptId);
-  if (!existsSync(join(dir, "start.json"))) return false;
+  const startPath = join(dir, "start.json");
+  if (!existsSync(startPath)) return null;
+
+  const supersedes = readdirSync(dir)
+    .filter((name) => /^triage-.*\.json$/.test(name))
+    .sort();
+  const warnings: string[] = [];
+  let reviewKind: unknown = null;
+  try {
+    reviewKind = (JSON.parse(readFileSync(startPath, "utf8")) as { reviewKind?: unknown })
+      .reviewKind;
+  } catch {
+    // An unreadable start.json only costs the plan check below.
+  }
+  if (reviewKind === "plan") {
+    const missing = [
+      input.planBefore ? "" : "planBefore",
+      input.planAfter ? "" : "planAfter",
+    ].filter(Boolean);
+    if (missing.length > 0) {
+      warnings.push(
+        `plan review without ${missing.join(" and ")}; call again with them to replace this record`,
+      );
+    }
+  }
+
   writeJson(join(dir, `triage-${Date.now()}-${randomUUID()}.json`), {
     schemaVersion: SCHEMA_VERSION,
     attemptId: input.attemptId,
     recordedAt: new Date().toISOString(),
+    supersedes,
     // An agent judging feedback on its own work: useful for triage, never ground truth.
     source: "implementing-agent-opinion",
     client: input.client,
@@ -390,5 +458,5 @@ export function recordTriage(input: TriageInput): boolean {
     planAfter: input.planAfter ? scrub(input.planAfter) : null,
     note: input.note ? scrub(input.note) : null,
   });
-  return true;
+  return { supersedes, warnings };
 }

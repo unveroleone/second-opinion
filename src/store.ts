@@ -13,6 +13,9 @@ export interface StoredSession {
   lastUsedAt: string;
   turnCount: number;
   lastPrompt: string;
+  // Copilot reports premium requests as a running total for the whole session. The last
+  // reported total turns the next total into a per-turn figure. Null when unknown.
+  premiumRequestsTotal?: number | null;
 }
 
 interface StoreFile {

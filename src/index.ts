@@ -12,7 +12,7 @@ import {
   loadAnnotations,
   loadCustomModels,
 } from "./models.js";
-import { beginAttempt, recordTriage } from "./ledger.js";
+import { beginAttempt, premiumForTurn, recordTriage } from "./ledger.js";
 import { getSession, listSessions, putSession, removeSession } from "./store.js";
 
 const server = new McpServer({
@@ -175,6 +175,9 @@ server.registerTool(
               .catch(() => {});
           };
 
+    // A new session starts at zero; an older session that never stored a total is unknown.
+    const priorPremiumTotal = existing ? (existing.premiumRequestsTotal ?? null) : 0;
+
     busy.add(session);
     let attempt;
     let result;
@@ -184,6 +187,7 @@ server.registerTool(
         workdir: dir,
         client: server.server.getClientVersion() ?? null,
         priorTurns: existing?.turnCount ?? 0,
+        priorPremiumTotal,
         copilotSessionId: existing?.copilotSessionId ?? null,
         prompt,
         requestedModel: model ?? null,
@@ -243,6 +247,8 @@ server.registerTool(
       throw new Error(`Copilot exited with code ${result.exitCode}.${detail}`);
     }
 
+    const sessionTotal = result.premiumRequestsReported ? result.premiumRequests : null;
+    const turnPremium = premiumForTurn(sessionTotal, priorPremiumTotal);
     const turn = (existing?.turnCount ?? 0) + 1;
     const now = new Date().toISOString();
     putSession({
@@ -255,6 +261,7 @@ server.registerTool(
       lastUsedAt: now,
       turnCount: turn,
       lastPrompt: prompt.slice(0, 200),
+      premiumRequestsTotal: sessionTotal,
     });
 
     const header = `[copilot session "${session}" · turn ${turn}${result.model ? ` · model ${result.model}` : ""}]`;
@@ -280,8 +287,10 @@ server.registerTool(
     if (result.filesModified.length > 0) {
       parts.push(`\n(files modified: ${result.filesModified.join(", ")})`);
     }
-    if (result.premiumRequests > 0) {
-      parts.push(`\n(premium requests: ${result.premiumRequests})`);
+    if (turnPremium !== null && turnPremium > 0) {
+      parts.push(`\n(premium requests: ${turnPremium})`);
+    } else if (turnPremium === null && sessionTotal !== null && sessionTotal > 0) {
+      parts.push(`\n(premium requests: ${sessionTotal} for the whole session so far)`);
     }
     if (attempt.id) {
       parts.push(`\n(review attempt: ${attempt.id})`);
@@ -304,8 +313,10 @@ server.registerTool(
       "empty findings list for a clean review. This is stored as your opinion, not as proof " +
       "that a finding was right or wrong. Disposition is what you chose to do, so a real " +
       "problem you decided not to fix is still deferred or rejected. Do not call it for failed " +
-      "or empty attempts. For plan reviews, include the plan before and after, plus the " +
-      "decisions that changed.",
+      "or empty attempts. Only list issues the reviewer raised: a summary such as \"all fixed\" " +
+      "or \"X looks fine\" is not a finding. For plan reviews, include the plan before and " +
+      "after, plus the decisions that changed. Calling again for the same attempt records a " +
+      "correction that replaces the earlier record.",
     inputSchema: {
       attemptId: z.uuid(),
       findings: z.array(
@@ -341,14 +352,12 @@ server.registerTool(
       client: server.server.getClientVersion() ?? null,
     });
     if (!recorded) throw new Error(`Review attempt ${attemptId} is not in the ledger.`);
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: `Triage recorded for attempt ${attemptId}: ${findings.length} finding(s).`,
-        },
-      ],
-    };
+    const lines = [`Triage recorded for attempt ${attemptId}: ${findings.length} finding(s).`];
+    if (recorded.supersedes.length > 0) {
+      lines.push(`This replaces ${recorded.supersedes.length} earlier triage record(s).`);
+    }
+    for (const warning of recorded.warnings) lines.push(`(warning: ${warning})`);
+    return { content: [{ type: "text" as const, text: lines.join("\n") }] };
   },
 );
 
