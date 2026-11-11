@@ -11,17 +11,20 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import type { CopilotCallResult } from "./copilot.js";
+import type { CopilotCallResult, CopilotUsage, TokenCounts } from "./copilot.js";
+import type { UsageTotal } from "./store.js";
 
 // Local review ledger. One directory per attempt, so several bridge processes can write
 // at once without locks:
 //   ~/.copilot-mcp/ledger/attempts/<id>/start.json     written before Copilot launches
 //   ~/.copilot-mcp/ledger/attempts/<id>/end.json       missing means the run was interrupted
+//   ~/.copilot-mcp/ledger/attempts/<id>/usage.json     Copilot's usage file, session totals
 //   ~/.copilot-mcp/ledger/attempts/<id>/triage-*.json  the calling agent's opinion
 // Prompts, responses and the reviewed patch sit next to them, after best-effort scrubbing.
 
 // 2: premiumRequests is per attempt, sessionPremiumRequests holds Copilot's running total,
-// and author.model is normalized with the raw value kept in author.declared.
+// author.model is normalized with the raw value kept in author.declared, and end.json carries
+// aiCredits and tokens per attempt from Copilot's usage file.
 const SCHEMA_VERSION = 2;
 const GIT_TIMEOUT_MS = 10_000;
 const MAX_DIFF_BYTES = 20 * 1024 * 1024;
@@ -216,6 +219,40 @@ export function premiumForTurn(
   return used >= 0 ? Math.round(used * 1000) / 1000 : null;
 }
 
+export const ZERO_USAGE: UsageTotal = {
+  nanoAiu: 0,
+  tokens: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 },
+};
+
+export function usageTotal(usage: CopilotUsage | null): UsageTotal | null {
+  return usage ? { nanoAiu: usage.nanoAiu, tokens: usage.tokens } : null;
+}
+
+// Same idea as premiumForTurn, for AI credits and tokens.
+export function usageForTurn(
+  usage: CopilotUsage | null,
+  prior: UsageTotal | null,
+): { aiCredits: number | null; tokens: TokenCounts | null } {
+  const nano =
+    usage?.nanoAiu != null && prior?.nanoAiu != null ? usage.nanoAiu - prior.nanoAiu : null;
+  const now = usage?.tokens;
+  const before = prior?.tokens;
+  let tokens: TokenCounts | null = null;
+  if (now && before) {
+    tokens = {
+      input: now.input - before.input,
+      cacheRead: now.cacheRead - before.cacheRead,
+      cacheWrite: now.cacheWrite - before.cacheWrite,
+      output: now.output - before.output,
+    };
+    if (Object.values(tokens).some((n) => n < 0)) tokens = null;
+  }
+  return {
+    aiCredits: nano !== null && nano >= 0 ? Math.round(nano / 1e5) / 1e4 : null,
+    tokens,
+  };
+}
+
 // Callers name the same model in different ways ("claude-opus-5-5" from the Anthropic API,
 // "claude-opus-5.5" from Copilot). Use Copilot's spelling so authors and reviewers share one
 // namespace.
@@ -233,6 +270,8 @@ export interface AttemptMeta {
   priorTurns: number;
   // The session's running premium total before this turn: 0 for a new session, null if unknown.
   priorPremiumTotal: number | null;
+  // The session's running usage totals before this turn, or null if unknown.
+  priorUsageTotal: UsageTotal | null;
   copilotSessionId: string | null;
   prompt: string;
   requestedModel: string | null;
@@ -279,6 +318,8 @@ export async function beginAttempt(meta: AttemptMeta): Promise<Attempt> {
         const changed = before && after ? before !== after : null;
         if (result.text) writeAtomic(join(dir, "response.txt"), scrub(result.text));
         if (result.finalText) writeAtomic(join(dir, "final.txt"), scrub(result.finalText));
+        if (result.usage) writeJson(join(dir, "usage.json"), result.usage.raw);
+        const turnUsage = usageForTurn(result.usage, meta.priorUsageTotal);
 
         const sessionTotal = result.premiumRequestsReported ? result.premiumRequests : null;
         const interrupted = result.timedOut || result.aborted || result.exitCode !== 0;
@@ -304,6 +345,12 @@ export async function beginAttempt(meta: AttemptMeta): Promise<Attempt> {
           // Null means unknown, which is not the same as zero.
           premiumRequests: premiumForTurn(sessionTotal, meta.priorPremiumTotal),
           sessionPremiumRequests: sessionTotal,
+          // AI credits and tokens this attempt used, from Copilot's usage file.
+          aiCredits: turnUsage.aiCredits,
+          aiCreditsStatus: result.usage?.aiCreditsStatus ?? null,
+          tokens: turnUsage.tokens,
+          sessionAiCredits:
+            result.usage?.nanoAiu != null ? Math.round(result.usage.nanoAiu / 1e5) / 1e4 : null,
           filesModified: result.filesModified,
           responseChars: result.text.length,
           finalChars: result.finalText.length,
@@ -331,6 +378,10 @@ export async function beginAttempt(meta: AttemptMeta): Promise<Attempt> {
           copilotSessionId: null,
           premiumRequests: null,
           sessionPremiumRequests: null,
+          aiCredits: null,
+          aiCreditsStatus: null,
+          tokens: null,
+          sessionAiCredits: null,
           filesModified: [],
           responseChars: 0,
           finalChars: 0,

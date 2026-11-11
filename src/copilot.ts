@@ -1,5 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 export interface CopilotCallOptions {
@@ -27,6 +30,24 @@ export interface CopilotCallOptions {
   onProgress?: (message: string) => void;
 }
 
+export interface TokenCounts {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+}
+
+// Copilot's usage summary from --usage-output-file. Like premiumRequests, every figure is a
+// running total for the whole session, not for this turn.
+export interface CopilotUsage {
+  // 10^9 nano AIU make one AI credit.
+  nanoAiu: number | null;
+  // "complete", or "partial" / "unavailable" when some calls reported no cost.
+  aiCreditsStatus: string | null;
+  tokens: TokenCounts | null;
+  raw: Record<string, unknown>;
+}
+
 export interface CopilotCallResult {
   // Every assistant message of the turn, joined. Can include preliminary statements.
   text: string;
@@ -43,6 +64,8 @@ export interface CopilotCallResult {
   // False when Copilot sent no usage figure, so premiumRequests is a default, not a measurement.
   premiumRequestsReported: boolean;
   sessionError: { type: string; message: string } | null;
+  // Null when Copilot wrote no usage file, for example when the run was killed.
+  usage: CopilotUsage | null;
 }
 
 export const DEFAULT_TIMEOUT_MS = 300_000;
@@ -72,7 +95,11 @@ process.on("exit", killAll);
 process.on("SIGINT", () => process.exit(130));
 process.on("SIGTERM", () => process.exit(143));
 
-export function buildArgs(opts: CopilotCallOptions, sessionId: string): string[] {
+export function buildArgs(
+  opts: CopilotCallOptions,
+  sessionId: string,
+  usageFile?: string,
+): string[] {
   const args = [
     "-p", opts.prompt,
     "--output-format", "json",
@@ -88,9 +115,40 @@ export function buildArgs(opts: CopilotCallOptions, sessionId: string): string[]
   for (const dir of opts.addDirs ?? []) args.push("--add-dir", dir);
   for (const file of opts.attachments ?? []) args.push("--attachment", file);
   if (opts.maxAiCredits !== undefined) args.push("--max-ai-credits", String(opts.maxAiCredits));
+  if (usageFile) args.push("--usage-output-file", usageFile);
   const secrets = Object.keys(opts.extraEnv ?? {}).filter((k) => SECRET_ENV_PATTERN.test(k));
   if (secrets.length > 0) args.push(`--secret-env-vars=${secrets.join(",")}`);
   return args;
+}
+
+function count(value: unknown): number | null {
+  const n = (value as { tokenCount?: unknown } | undefined)?.tokenCount;
+  return typeof n === "number" ? n : null;
+}
+
+function readUsage(path: string): CopilotUsage | null {
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  } catch {
+    return null;
+  } finally {
+    rmSync(path, { force: true });
+  }
+  const details = (raw.tokenDetails ?? {}) as Record<string, unknown>;
+  const input = count(details.input);
+  const cacheRead = count(details.cache_read);
+  const cacheWrite = count(details.cache_write);
+  const output = count(details.output);
+  return {
+    nanoAiu: typeof raw.totalNanoAiu === "number" ? raw.totalNanoAiu : null,
+    aiCreditsStatus: typeof raw.aiCreditsStatus === "string" ? raw.aiCreditsStatus : null,
+    tokens:
+      input === null || cacheRead === null || cacheWrite === null || output === null
+        ? null
+        : { input, cacheRead, cacheWrite, output },
+    raw,
+  };
 }
 
 function describeEvent(event: Record<string, unknown>): string | null {
@@ -114,7 +172,9 @@ function describeEvent(event: Record<string, unknown>): string | null {
 export function callCopilot(opts: CopilotCallOptions): Promise<CopilotCallResult> {
   return new Promise((resolve, reject) => {
     const sessionId = opts.sessionId ?? randomUUID();
-    const child = spawn(process.env.COPILOT_MCP_BIN ?? "copilot", buildArgs(opts, sessionId), {
+    const usageFile = join(tmpdir(), `copilot-mcp-usage-${randomUUID()}.json`);
+    const args = buildArgs(opts, sessionId, usageFile);
+    const child = spawn(process.env.COPILOT_MCP_BIN ?? "copilot", args, {
       cwd: opts.workdir,
       env: { ...process.env, ...(opts.extraEnv ?? {}) },
       stdio: ["ignore", "pipe", "pipe"],
@@ -189,6 +249,7 @@ export function callCopilot(opts: CopilotCallOptions): Promise<CopilotCallResult
 
     child.on("error", (err) => {
       cleanup();
+      rmSync(usageFile, { force: true });
       reject(
         new Error(
           `Failed to start the Copilot CLI: ${err.message}. ` +
@@ -216,6 +277,7 @@ export function callCopilot(opts: CopilotCallOptions): Promise<CopilotCallResult
         premiumRequests: typeof usage.premiumRequests === "number" ? usage.premiumRequests : 0,
         premiumRequestsReported: typeof usage.premiumRequests === "number",
         sessionError,
+        usage: readUsage(usageFile),
       });
     });
   });

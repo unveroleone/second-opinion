@@ -165,9 +165,10 @@ Behavior worth knowing:
 - While a turn runs, the server sends MCP progress notifications for tool calls and messages.
 - Cancelling the tool call, a timeout, or a client disconnect kills the whole Copilot process
   tree.
-- The response ends with the files Copilot modified, the premium requests this turn used and the
-  review attempt id. Copilot reports usage as a running total for the session, so the bridge
-  subtracts the previous total.
+- The response ends with the files Copilot modified, the AI credits this turn used and the review
+  attempt id. The bridge reads them from Copilot's `--usage-output-file`. Copilot reports usage
+  as a running total for the session, so the bridge subtracts the previous total. Without a usage
+  file it falls back to the premium request count.
 
 ### record_review_triage
 
@@ -217,11 +218,13 @@ so you can measure what reviews find. Nothing leaves your machine.
 | `prompt.txt` | The prompt |
 | `response.txt`, `final.txt` | All assistant messages, and the last one on its own |
 | `target.patch` | Uncommitted changes and small untracked text files at the start of the run |
+| `usage.json` | Copilot's usage file: running totals for the session, per model and per agent |
 | `triage-*.json` | Records from `record_review_triage` |
 
-In `end.json`, `premiumRequests` is what this attempt used and `sessionPremiumRequests` is
-Copilot's running total for the session. `premiumRequests` is null when the previous total is
-unknown. In `start.json`, `author.model` is normalized to Copilot's model spelling
+In `end.json`, `aiCredits` and `tokens` (input, cache read, cache write, output) are what this
+attempt used, and `sessionAiCredits` is the running total for the session. `premiumRequests` and
+`sessionPremiumRequests` hold the same for premium requests, which on token billing count turns,
+not cost. A per-attempt figure is null when the previous total is unknown. In `start.json`, `author.model` is normalized to Copilot's model spelling
 (`claude-opus-5-5` becomes `claude-opus-5.5`) and `author.declared` keeps what the caller sent.
 
 The directory is readable only by your user. Secrets that match common token formats are redacted,

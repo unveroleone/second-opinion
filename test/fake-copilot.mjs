@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Stand-in for the Copilot CLI. Behaviour is driven by the prompt text; argv is
 // appended to $FAKE_COPILOT_LOG so tests can assert on the flags the bridge passes.
-import { appendFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 
 const argv = process.argv.slice(2);
 if (process.env.FAKE_COPILOT_LOG) {
@@ -45,6 +45,18 @@ emit({ type: "assistant.message", data: { content: `echo: ${prompt}`, model: "fa
 if (prompt === "hang") {
   setInterval(() => {}, 1_000);
 } else {
+  if (argv.includes("--usage-output-file")) {
+    const tokens = (n) => ({ tokenCount: n });
+    writeFileSync(
+      argv[argv.indexOf("--usage-output-file") + 1],
+      JSON.stringify({
+        totalPremiumRequestCost: 1,
+        totalNanoAiu: 1_500_000_000,
+        aiCreditsStatus: "complete",
+        tokenDetails: { input: tokens(100), cache_read: tokens(0), cache_write: tokens(0), output: tokens(10) },
+      }),
+    );
+  }
   emit({
     type: "result",
     sessionId,

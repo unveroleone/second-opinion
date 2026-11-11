@@ -12,7 +12,14 @@ import {
   loadAnnotations,
   loadCustomModels,
 } from "./models.js";
-import { beginAttempt, premiumForTurn, recordTriage } from "./ledger.js";
+import {
+  beginAttempt,
+  premiumForTurn,
+  recordTriage,
+  usageForTurn,
+  usageTotal,
+  ZERO_USAGE,
+} from "./ledger.js";
 import { getSession, listSessions, putSession, removeSession } from "./store.js";
 
 const server = new McpServer({
@@ -177,6 +184,7 @@ server.registerTool(
 
     // A new session starts at zero; an older session that never stored a total is unknown.
     const priorPremiumTotal = existing ? (existing.premiumRequestsTotal ?? null) : 0;
+    const priorUsageTotal = existing ? (existing.usageTotal ?? null) : ZERO_USAGE;
 
     busy.add(session);
     let attempt;
@@ -188,6 +196,7 @@ server.registerTool(
         client: server.server.getClientVersion() ?? null,
         priorTurns: existing?.turnCount ?? 0,
         priorPremiumTotal,
+        priorUsageTotal,
         copilotSessionId: existing?.copilotSessionId ?? null,
         prompt,
         requestedModel: model ?? null,
@@ -249,6 +258,7 @@ server.registerTool(
 
     const sessionTotal = result.premiumRequestsReported ? result.premiumRequests : null;
     const turnPremium = premiumForTurn(sessionTotal, priorPremiumTotal);
+    const turnCredits = usageForTurn(result.usage, priorUsageTotal).aiCredits;
     const turn = (existing?.turnCount ?? 0) + 1;
     const now = new Date().toISOString();
     putSession({
@@ -262,6 +272,7 @@ server.registerTool(
       turnCount: turn,
       lastPrompt: prompt.slice(0, 200),
       premiumRequestsTotal: sessionTotal,
+      usageTotal: usageTotal(result.usage),
     });
 
     const header = `[copilot session "${session}" · turn ${turn}${result.model ? ` · model ${result.model}` : ""}]`;
@@ -287,7 +298,11 @@ server.registerTool(
     if (result.filesModified.length > 0) {
       parts.push(`\n(files modified: ${result.filesModified.join(", ")})`);
     }
-    if (turnPremium !== null && turnPremium > 0) {
+    // On token billing the premium request count says nothing about cost, so it is only a
+    // fallback when Copilot wrote no usage file.
+    if (turnCredits !== null) {
+      parts.push(`\n(AI credits: ${turnCredits})`);
+    } else if (turnPremium !== null && turnPremium > 0) {
       parts.push(`\n(premium requests: ${turnPremium})`);
     } else if (turnPremium === null && sessionTotal !== null && sessionTotal > 0) {
       parts.push(`\n(premium requests: ${sessionTotal} for the whole session so far)`);

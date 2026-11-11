@@ -1,6 +1,14 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import type { TokenCounts } from "./copilot.js";
+
+// Copilot's running usage totals for a session, used to turn the next totals into a per-turn
+// figure.
+export interface UsageTotal {
+  nanoAiu: number | null;
+  tokens: TokenCounts | null;
+}
 
 export interface StoredSession {
   // Stable logical name given by the caller, e.g. "my-app:reviewer".
@@ -16,6 +24,7 @@ export interface StoredSession {
   // Copilot reports premium requests as a running total for the whole session. The last
   // reported total turns the next total into a per-turn figure. Null when unknown.
   premiumRequestsTotal?: number | null;
+  usageTotal?: UsageTotal | null;
 }
 
 interface StoreFile {
