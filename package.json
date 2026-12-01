@@ -31,7 +31,8 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test test/*.test.ts"
+    "test": "tsx --test test/*.test.ts",
+    "ledger": "tsx scripts/ledger-report.ts"
   },
   "engines": {
     "node": ">=20"

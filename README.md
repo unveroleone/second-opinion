@@ -232,6 +232,17 @@ and `.env`, `.pem` and `.key` files are left out of the patch. Redaction is best
 the ledger as private. If the ledger cannot write, the review still runs and the response carries a
 warning.
 
+### Reading the ledger
+
+`pnpm ledger report` prints what reviews found: findings per review, accepted share by severity,
+categories, reviewer models and passes. `--since`, `--until` and `--split <date>` narrow it down
+or compare before and after a change, such as a new checklist for the implementing agent.
+
+Categories come from an agent, not from keywords. `pnpm ledger export` writes the findings and
+the unclassified ones to `~/.copilot-mcp/analysis/`, `pnpm ledger prompt` prints the instructions
+to hand to an agent, and `pnpm ledger import <file>` stores its answers. Classifications are kept
+across exports, so only new findings need one.
+
 ## Configuration
 
 Everything lives in `~/.copilot-mcp/`. All of it is optional.
