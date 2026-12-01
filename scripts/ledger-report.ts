@@ -8,6 +8,12 @@
 //   pnpm ledger report [options]    print the tables
 //     --since <date>  --until <date>   limit to attempts started in that range
 //     --split <date>                    compare before and after a date (a checklist change)
+//   pnpm ledger findings [options]  list one repo's accepted findings (--all for every disposition)
+//   Filters for report and findings: --since <date> --until <date>
+//     --repo <path piece>[,...]  e.g. private/pendenz; matches worktrees and older paths too
+//     --project <key>[,...]      ledger project keys
+//     --remote <owner/name>[,...]  git remote, for hosts whose paths differ (or-ed with --repo)
+//     --host <name>[,...]        host that ran the review; attempts without one are "macbook"
 //
 // Classification is done by an agent, not by keywords: run `prompt`, hand pending.json to an
 // agent, then `import` its output. Findings keep their classification across exports, keyed by
@@ -78,7 +84,12 @@ type Json = Record<string, any>;
 
 interface Attempt {
   id: string;
+  host: string;
+  client: string | null;
+  reviewer: string;
   project: string | null;
+  workdir: string | null;
+  remote: string | null;
   model: string | null;
   kind: string | null;
   pass: string | null;
@@ -86,6 +97,8 @@ interface Attempt {
   author: string | null;
   startedAt: string | null;
   execution: string | null;
+  tokensIn: number | null;
+  tokensOut: number | null;
   aiCredits: number | null;
   durationMs: number | null;
   triaged: boolean;
@@ -96,6 +109,7 @@ interface Finding {
   key: string;
   attempt: string;
   project: string | null;
+  workdir: string | null;
   model: string | null;
   kind: string | null;
   pass: string | null;
@@ -134,6 +148,13 @@ function normalizeSeverity(label: string | null): Finding["severity"] {
   return "none";
 }
 
+// `git@github.com:owner/name.git` and `https://github.com/owner/name` both become `owner/name`.
+function normalizeRemote(url: string | null): string | null {
+  if (!url) return null;
+  const m = /[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(url);
+  return m ? m[1].toLowerCase() : null;
+}
+
 function findingKey(attempt: string, claim: string): string {
   return `${attempt}:${createHash("sha256").update(claim).digest("hex").slice(0, 12)}`;
 }
@@ -152,6 +173,13 @@ function loadLedger(): { attempts: Attempt[]; findings: Finding[] } {
     const attempt: Attempt = {
       id,
       project: start.project ?? null,
+      workdir: start.workdir ?? null,
+      // Hosts other than this laptop write `host`; attempts from before that field are from here.
+      host: start.host ?? "macbook",
+      // client is the agent that asked for the review; reviewer is the tool that did it.
+      client: start.client?.name ?? null,
+      reviewer: start.reviewer?.tool ?? "copilot-cli",
+      remote: normalizeRemote(start.target?.remote ?? null),
       model: end.observedModel ?? start.requestedModel ?? null,
       kind: start.reviewKind ?? null,
       pass: start.pass ?? null,
@@ -159,6 +187,8 @@ function loadLedger(): { attempts: Attempt[]; findings: Finding[] } {
       author: start.author?.model ?? null,
       startedAt: start.startedAt ?? null,
       execution: end.execution ?? null,
+      tokensIn: end.tokens ? (end.tokens.input ?? 0) + (end.tokens.cacheRead ?? 0) : null,
+      tokensOut: end.tokens?.output ?? null,
       aiCredits: end.aiCredits ?? null,
       durationMs: end.durationMs ?? null,
       triaged: latest !== null,
@@ -171,6 +201,7 @@ function loadLedger(): { attempts: Attempt[]; findings: Finding[] } {
         key,
         attempt: id,
         project: attempt.project,
+        workdir: attempt.workdir,
         model: attempt.model,
         kind: attempt.kind,
         pass: attempt.pass,
@@ -302,19 +333,80 @@ function summary(label: string, attempts: Attempt[], findings: Finding[]): void 
   ]);
 }
 
-function report(args: string[]): void {
+// Filters shared by report and findings. --repo takes comma-separated path pieces such as
+// `private/pendenz` and matches workdirs that contain one at a segment start, so a repo's
+// worktrees and older checkout paths count too. --project matches ledger project keys exactly.
+function select(args: string[]) {
   const opt = (name: string) => {
     const i = args.indexOf(name);
     return i >= 0 ? args[i + 1] : undefined;
   };
   const since = opt("--since");
   const until = opt("--until");
-  const split = opt("--split");
+  const repos = opt("--repo")?.split(",").map((r) => r.trim().replace(/^\/+|\/+$/g, "")).filter(Boolean);
+  const projects = opt("--project")?.split(",").map((p) => p.trim()).filter(Boolean);
+  const remotes = opt("--remote")?.split(",").map((r) => r.trim().toLowerCase()).filter(Boolean);
+  const hosts = opt("--host")?.split(",").map((h) => h.trim()).filter(Boolean);
   let { attempts, findings } = loadLedger();
   const inRange = (d: string | null) => !!d && (!since || d >= since) && (!until || d < until);
-  attempts = attempts.filter((a) => inRange(a.startedAt));
+  const inRepo = (w: string | null) =>
+    !repos || (!!w && repos.some((r) => `${w}/`.includes(`/${r}/`) || `${w}/`.includes(`/${r}-`)));
+  attempts = attempts.filter(
+    (a) =>
+      inRange(a.startedAt) &&
+      // --repo and --remote both name a repo, so an attempt counts if it matches either.
+      ((!repos && !remotes) || (repos && inRepo(a.workdir)) || (remotes && remotes.includes(a.remote ?? ""))) &&
+      (!projects || projects.includes(a.project ?? "")) &&
+      (!hosts || hosts.includes(a.host)),
+  );
   const kept = new Set(attempts.map((a) => a.id));
   findings = findings.filter((f) => kept.has(f.attempt));
+  if (!attempts.length) console.log("No attempts match these filters.");
+  return { attempts, findings, opt };
+}
+
+// One repo's findings as text, for an agent that writes or updates that repo's REVIEW.md.
+function listFindings(args: string[]): void {
+  const { attempts, findings, opt } = select(args);
+  const all = args.includes("--all");
+  const shown = findings.filter((f) => all || f.disposition === "accepted");
+  const reviews = attempts.filter((a) => a.triaged);
+  const dates = reviews.map((a) => a.startedAt ?? "").filter(Boolean).sort();
+  console.log(
+    `# ${shown.length} ${all ? "" : "accepted "}findings from ${reviews.length} reviews` +
+      (dates.length ? `, ${dates[0].slice(0, 10)} to ${dates[dates.length - 1].slice(0, 10)}` : ""),
+  );
+  if (!shown.length) return;
+  console.log(`Projects: ${count(attempts, (a) => a.project).map(([k, n]) => `${k} ${n}`).join(", ")}`);
+  if (!opt("--repo") && !opt("--project")) console.log("No --repo or --project given: this is every repo.");
+  if (shown.some((f) => !f.category)) console.log("Some findings are not classified; run `pnpm ledger export` first.");
+  const order = { high: 0, medium: 1, low: 2, none: 3 };
+  for (const [category] of count(shown, (f) => f.category)) {
+    console.log(`\n## ${category}`);
+    const group = shown
+      .filter((f) => (f.category ?? "-") === category)
+      .sort((a, b) => order[a.severity] - order[b.severity] || (a.startedAt ?? "").localeCompare(b.startedAt ?? ""));
+    for (const f of group) {
+      const meta = [f.severity, f.startedAt?.slice(0, 10), f.kind, f.pitfall && f.pitfall !== "none" ? f.pitfall : null, all ? f.disposition : null]
+        .filter(Boolean)
+        .join(", ");
+      console.log(`- [${meta}] ${f.claim.replace(/\s+/g, " ")}`);
+      if (f.note) console.log(`  Triage: ${f.note.replace(/\s+/g, " ")}`);
+    }
+  }
+}
+
+// Median input (with cache reads) and output tokens, in thousands. Codex has no credits, so
+// tokens are the cost measure both clients share.
+function tokens(as: Attempt[]): string {
+  const tin = median(as.map((a) => a.tokensIn).filter((x): x is number => x !== null));
+  const tout = median(as.map((a) => a.tokensOut).filter((x): x is number => x !== null));
+  return tin === null || tout === null ? "-" : `${Math.round(tin / 1000)}k/${Math.round(tout / 1000)}k`;
+}
+
+function report(args: string[]): void {
+  const { attempts, findings, opt } = select(args);
+  const split = opt("--split");
   const reviews = attempts.filter((a) => a.triaged);
 
   summary("All reviews", attempts, findings);
@@ -367,9 +459,21 @@ function report(args: string[]): void {
     table(count(classified.filter((f) => f.disposition === "accepted"), (f) => f.tag).slice(0, 20));
   }
 
+  console.log("\n## Hosts");
+  const hostRows: (string | number)[][] = [["host", "reviewer", "client", "reviews", "per review", "accepted", "high accepted per review"]];
+  for (const [h] of count(reviews, (a) => a.host)) {
+    const as = reviews.filter((a) => a.host === h);
+    const ids = new Set(as.map((a) => a.id));
+    const fs = findings.filter((f) => ids.has(f.attempt));
+    hostRows.push([h, count(as, (a) => a.reviewer).map(([c]) => c).join(","), count(as, (a) => a.client).map(([c]) => c).join(","), as.length, per(fs.length, as.length),
+      pct(fs.filter((f) => f.disposition === "accepted").length, fs.length),
+      per(fs.filter((f) => f.disposition === "accepted" && f.severity === "high").length, as.length)]);
+  }
+  table(hostRows);
+
   console.log("\n## Reviewer models");
   const modelRows: (string | number)[][] = [
-    ["model", "reviews", "per review", "accepted", "high accepted per review", "median credits", "median min"],
+    ["model", "reviews", "per review", "accepted", "high accepted per review", "median credits", "median tokens in/out", "median min"],
   ];
   for (const [m] of count(reviews, (a) => a.model)) {
     const as = reviews.filter((a) => a.model === m);
@@ -384,6 +488,7 @@ function report(args: string[]): void {
       pct(fs.filter((f) => f.disposition === "accepted").length, fs.length),
       per(fs.filter((f) => f.disposition === "accepted" && f.severity === "high").length, as.length),
       credits === null ? "-" : Math.round(credits),
+      tokens(as),
       minutes === null ? "-" : (minutes / 60000).toFixed(1),
     ]);
   }
@@ -422,10 +527,13 @@ switch (command) {
     if (!rest[0]) throw new Error("usage: pnpm ledger import <file>");
     importClassified(rest[0]);
     break;
+  case "findings":
+    listFindings(rest);
+    break;
   case "report":
     report(rest);
     break;
   default:
-    console.log("usage: pnpm ledger export | prompt | import <file> | report [--since D] [--until D] [--split D]");
+    console.log("usage: pnpm ledger export | prompt | import <file> | report [--split D] | findings [--all]; filters: --since D --until D --repo a/b,c --project k");
     process.exitCode = command ? 2 : 0;
 }
