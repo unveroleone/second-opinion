@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import type { CopilotCallResult, CopilotUsage, TokenCounts } from "./copilot.js";
+import { REVIEWER_TOOL, type BackendId, type CallResult, type CopilotUsage, type TokenCounts } from "./backend.js";
 import type { UsageTotal } from "./store.js";
 
 // Local review ledger. One directory per attempt, so several bridge processes can write
@@ -25,7 +25,9 @@ import type { UsageTotal } from "./store.js";
 // 2: premiumRequests is per attempt, sessionPremiumRequests holds Copilot's running total,
 // author.model is normalized with the raw value kept in author.declared, and end.json carries
 // aiCredits and tokens per attempt from Copilot's usage file.
-const SCHEMA_VERSION = 2;
+// 3: start.json names the backend and reviewer.tool; copilotSessionId holds the backend's own
+// session id; end.json tokens come from the backend's per-turn figures where it has them.
+const SCHEMA_VERSION = 3;
 const GIT_TIMEOUT_MS = 10_000;
 const MAX_DIFF_BYTES = 20 * 1024 * 1024;
 const MAX_UNTRACKED_FILE_BYTES = 256 * 1024;
@@ -193,14 +195,14 @@ async function captureTarget(workdir: string): Promise<TargetSnapshot> {
   };
 }
 
-function classifyError(result: CopilotCallResult): string | null {
+function classifyError(result: CallResult): string | null {
   const source = result.sessionError
     ? `${result.sessionError.type} ${result.sessionError.message}`
     : result.exitCode === 0
       ? ""
       : result.stderr;
   if (!source) return null;
-  if (/quota|rate.?limit|too many requests|\b429\b/i.test(source)) return "quota";
+  if (/quota|rate.?limit|usage limit|too many requests|\b429\b/i.test(source)) return "quota";
   if (/unauthori[sz]ed|authenticat|\blogin\b|\b401\b|\b403\b/i.test(source)) return "auth";
   if (/model/i.test(source) && /not |unavailable|unsupported|invalid/i.test(source)) {
     return "model_unavailable";
@@ -264,6 +266,7 @@ export function normalizeModelId(id: string): string {
 }
 
 export interface AttemptMeta {
+  backend: BackendId;
   session: string;
   workdir: string;
   client: { name: string; version: string } | null;
@@ -290,7 +293,7 @@ export interface Attempt {
   // Null when the ledger could not record this attempt; the review still runs.
   id: string | null;
   warning: string | null;
-  finish(result: CopilotCallResult): Promise<void>;
+  finish(result: CallResult): Promise<void>;
   fail(error: unknown): void;
 }
 
@@ -348,7 +351,15 @@ export async function beginAttempt(meta: AttemptMeta): Promise<Attempt> {
           // AI credits and tokens this attempt used, from Copilot's usage file.
           aiCredits: turnUsage.aiCredits,
           aiCreditsStatus: result.usage?.aiCreditsStatus ?? null,
-          tokens: turnUsage.tokens,
+          tokens: result.turnTokens
+            ? {
+                input: result.turnTokens.input,
+                cacheRead: result.turnTokens.cacheRead,
+                cacheWrite: result.turnTokens.cacheWrite,
+                output: result.turnTokens.output,
+              }
+            : turnUsage.tokens,
+          rawTokens: result.turnTokens?.raw ?? null,
           sessionAiCredits:
             result.usage?.nanoAiu != null ? Math.round(result.usage.nanoAiu / 1e5) / 1e4 : null,
           filesModified: result.filesModified,
@@ -381,6 +392,7 @@ export async function beginAttempt(meta: AttemptMeta): Promise<Attempt> {
           aiCredits: null,
           aiCreditsStatus: null,
           tokens: null,
+          rawTokens: null,
           sessionAiCredits: null,
           filesModified: [],
           responseChars: 0,
@@ -404,6 +416,8 @@ export async function beginAttempt(meta: AttemptMeta): Promise<Attempt> {
       id,
       startedAt: startedAt.toISOString(),
       client: meta.client,
+      backend: meta.backend,
+      reviewer: { tool: REVIEWER_TOOL[meta.backend] },
       session: meta.session,
       project: meta.session.split(":")[0],
       workdir: meta.workdir,

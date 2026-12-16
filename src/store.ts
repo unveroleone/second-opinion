@@ -1,7 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { TokenCounts } from "./copilot.js";
+import type { BackendId, TokenCounts } from "./backend.js";
 
 // Copilot's running usage totals for a session, used to turn the next totals into a per-turn
 // figure.
@@ -13,7 +14,10 @@ export interface UsageTotal {
 export interface StoredSession {
   // Stable logical name given by the caller, e.g. "my-app:reviewer".
   name: string;
-  // Copilot session UUID; passed back via --session-id to resume.
+  // Which CLI runs the session. Missing on records from before other backends existed.
+  backend?: BackendId;
+  // The backend's own session id (Copilot session UUID, Codex thread id, Antigravity
+  // conversation id), passed back to resume. Keeps its old name so existing files still load.
   copilotSessionId: string;
   workdir: string;
   model: string | null;
@@ -45,7 +49,8 @@ function load(): StoreFile {
 
 function save(store: StoreFile): void {
   mkdirSync(STATE_DIR, { recursive: true });
-  const tmp = `${STATE_FILE}.tmp`;
+  // Unique per write: several bridge processes can save at once.
+  const tmp = `${STATE_FILE}.${randomUUID()}.tmp`;
   writeFileSync(tmp, JSON.stringify(store, null, 2));
   renameSync(tmp, STATE_FILE);
 }
@@ -72,4 +77,8 @@ export function removeSession(name: string): boolean {
 
 export function listSessions(): StoredSession[] {
   return Object.values(load().sessions).sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt));
+}
+
+export function sessionBackend(session: StoredSession): BackendId {
+  return session.backend ?? "copilot";
 }

@@ -1,16 +1,16 @@
 {
-  "name": "copilot-mcp",
-  "version": "0.2.0",
+  "name": "second-opinion",
+  "version": "0.3.0",
   "private": true,
-  "description": "MCP server that lets your coding agent (Claude Code, OpenCode, Codex and others) delegate prompts to the GitHub Copilot CLI for a second opinion. Named sessions keep their history across calls, Copilot runs read-only by default, and you can pick models or plug in your own provider.",
+  "description": "MCP server that lets your coding agent (Claude Code, OpenCode, Codex and others) ask the GitHub Copilot CLI, OpenAI Codex CLI or Antigravity CLI for a second opinion. Named sessions keep their history across calls, every backend runs read-only by default, and reviews from all of them land in one local ledger.",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/unveroleone/copilot-mcp.git"
+    "url": "git+https://github.com/unveroleone/second-opinion.git"
   },
-  "homepage": "https://github.com/unveroleone/copilot-mcp#readme",
+  "homepage": "https://github.com/unveroleone/second-opinion#readme",
   "bugs": {
-    "url": "https://github.com/unveroleone/copilot-mcp/issues"
+    "url": "https://github.com/unveroleone/second-opinion/issues"
   },
   "keywords": [
     "mcp",
@@ -20,11 +20,14 @@
     "codex",
     "github-copilot",
     "copilot-cli",
-    "code-review"
+    "code-review",
+    "openai-codex",
+    "antigravity",
+    "second-opinion"
   ],
   "type": "module",
   "bin": {
-    "copilot-mcp": "dist/index.js"
+    "second-opinion": "dist/index.js"
   },
   "scripts": {
     "dev": "tsx src/index.ts",

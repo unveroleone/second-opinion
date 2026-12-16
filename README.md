@@ -1,15 +1,17 @@
-# copilot-mcp
+# second-opinion
 
-Let your coding agent ask GitHub Copilot for a second opinion.
+Let your coding agent ask another model for a second opinion: GitHub Copilot, OpenAI Codex or
+Antigravity, on the subscriptions you already have.
 
-copilot-mcp is a small [MCP](https://modelcontextprotocol.io) server that wraps the GitHub
-Copilot CLI. Claude Code, OpenCode, Codex or any other MCP client can hand a prompt to Copilot,
-get the answer back, and come back to the same conversation later. Copilot runs read-only by default, which makes it a good fit for code
-review, plan checks and "does this approach hold up?" questions.
+second-opinion is a small [MCP](https://modelcontextprotocol.io) server that wraps the GitHub
+Copilot CLI, the OpenAI Codex CLI and the Antigravity CLI. Claude Code, OpenCode, Codex or any
+other MCP client can hand a prompt to one of them, get the answer back, and come back to the
+same conversation later. Every backend runs read-only by default, which makes it a good fit for
+code review, plan checks and "does this approach hold up?" questions.
 
 ```text
 You:     Review my changes, then get a second opinion from Copilot.
-Claude:  [calls delegate_to_copilot with session "my-app:reviewer"]
+Claude:  [calls ask with session "my-app:reviewer"]
 Copilot: Two issues: the retry loop never resets its counter, and ...
 You:     Fixed. Ask it to check again.
 Claude:  [same session, Copilot remembers the first review]
@@ -18,14 +20,19 @@ Claude:  [same session, Copilot remembers the first review]
 ## Why use it
 
 - **A different model looks at your code.** Claude reviewing its own work tends to agree with
-  itself. Copilot gives you another model's view, such as the GPT models and any others your
-  Copilot plan includes.
-- **Sessions persist.** Each named session keeps its history inside Copilot. A follow-up call can
-  refer to earlier findings without resending the whole context.
-- **Safe by default.** Copilot cannot edit files or run commands unless the call grants it
-  explicit permission.
-- **Uses your existing Copilot plan.** No extra API keys. You can also plug in your own provider
-  (DeepSeek, Ollama, Azure and others) if you want.
+  itself. Copilot, Codex and Antigravity give you the view of GPT, Gemini and the other models
+  your plans include.
+- **Sessions persist.** Each named session keeps its history inside the CLI. A follow-up call
+  can refer to earlier findings without resending the whole context.
+- **Safe by default.** The reviewer cannot edit files or run arbitrary commands unless the call
+  grants it explicit permission, and Codex and Antigravity are always read-only.
+- **One ledger for every review.** Each call is logged locally with its findings and your triage,
+  so you can see which reviewer finds what.
+- **Uses your existing plans.** No extra API keys. With Copilot you can also plug in your own
+  provider (DeepSeek, Ollama, Azure and others).
+
+The quick start sets up Copilot, the default backend. Codex and Antigravity are optional; see
+[Other backends](#other-backends-codex-and-antigravity).
 
 ## Quick start
 
@@ -41,11 +48,11 @@ copilot login
 
 CLI access must be enabled for your account at https://github.com/settings/copilot.
 
-**2. Build copilot-mcp**
+**2. Build second-opinion**
 
 ```bash
-git clone https://github.com/unveroleone/copilot-mcp
-cd copilot-mcp
+git clone https://github.com/unveroleone/second-opinion
+cd second-opinion
 pnpm install
 pnpm build
 ```
@@ -53,15 +60,15 @@ pnpm build
 **3. Register it with your client (Claude Code shown)**
 
 ```bash
-claude mcp add copilot -s user -- node "$PWD/dist/index.js"
+claude mcp add second-opinion -s user -- node "$PWD/dist/index.js"
 ```
 
-Restart Claude Code or run `/mcp` to reconnect. The `copilot` server should now show up in
+Restart Claude Code or run `/mcp` to reconnect. The `second-opinion` server should now show up in
 `/context`. Then ask Claude something like:
 
 > Use Copilot to review the diff in this repo. Use a session called `my-app:reviewer`.
 
-To remove it again: `claude mcp remove copilot -s user`.
+To remove it again: `claude mcp remove second-opinion -s user`.
 
 ### OpenCode, Codex and other clients
 
@@ -71,9 +78,9 @@ absolute path to `dist/index.js` from step 2.
 Codex (`~/.codex/config.toml`):
 
 ```toml
-[mcp_servers.copilot]
+[mcp_servers.second-opinion]
 command = "node"
-args = ["/absolute/path/to/copilot-mcp/dist/index.js"]
+args = ["/absolute/path/to/second-opinion/dist/index.js"]
 ```
 
 OpenCode (`opencode.json`):
@@ -81,9 +88,9 @@ OpenCode (`opencode.json`):
 ```json
 {
   "mcp": {
-    "copilot": {
+    "second-opinion": {
       "type": "local",
-      "command": ["node", "/absolute/path/to/copilot-mcp/dist/index.js"]
+      "command": ["node", "/absolute/path/to/second-opinion/dist/index.js"]
     }
   }
 }
@@ -94,9 +101,9 @@ Most other clients use a generic `mcpServers` entry:
 ```json
 {
   "mcpServers": {
-    "copilot": {
+    "second-opinion": {
       "command": "node",
-      "args": ["/absolute/path/to/copilot-mcp/dist/index.js"]
+      "args": ["/absolute/path/to/second-opinion/dist/index.js"]
     }
   }
 }
@@ -110,6 +117,41 @@ Most other clients use a generic `mcpServers` entry:
 
 Set `COPILOT_MCP_BIN` in the server's environment if the `copilot` binary is not on your `PATH`.
 
+Optional, for the other backends:
+
+- OpenAI Codex CLI, signed in with `codex login`. Built against 0.178
+- Antigravity CLI (`agy`), signed in with `agy login`
+
+`SECOND_OPINION_CODEX_BIN` and `SECOND_OPINION_AGY_BIN` point to them if they are not on your `PATH`.
+
+## Other backends: Codex and Antigravity
+
+Copilot is the default. Pass `backend: "codex"` or `backend: "agy"` to `ask` to
+ask the OpenAI Codex CLI or the Antigravity CLI instead, on the subscription you are signed in
+with. The tools, sessions and review ledger are the same, so reviews from all three land in one
+place and `pnpm ledger report` compares them.
+
+A session keeps the backend it was created with. Calling it with another backend is an error;
+use a separate session name per backend, e.g. `my-app:reviewer-codex`.
+
+Codex always runs read-only. Antigravity runs in plan mode with a short allow list of
+read-only commands:
+
+| | Codex | Antigravity |
+| --- | --- | --- |
+| Command | `codex exec --json`, resumed with `codex exec resume` | `agy -p --output-format stream-json`, resumed with `--conversation` |
+| Read-only | `--sandbox read-only` plus `-c sandbox_mode="read-only"` on every turn, since `exec resume` has no sandbox flag and would otherwise use the mode from `~/.codex/config.toml` | `--mode plan --sandbox`; a prompt that starts with `/` gets a lead-in line so it cannot run a slash command |
+| Commands | Any read-only command, inside the sandbox | Only an allow list: `git diff`, `git log`, `git show`, `cat`, `rg` and similar. The rules match a prefix, not the arguments, so `find` and `sed` are left out. Add more with `allowTools`, e.g. `["command(pnpm test)"]`; a rule you add there can grant a command that writes |
+| Usage | Tokens per turn | Tokens per turn |
+| Not supported | `allowTools`, `denyTools`, `addDirs`, `maxAiCredits` | `attachments`, `maxAiCredits` |
+
+Options a backend cannot honor are rejected, not ignored. Headless Antigravity cannot ask for
+permission, so it refuses any command outside the allow list. When that leaves the turn without
+an answer, `ask` returns an error naming the refused actions, even though agy reports success.
+
+`list_models` takes the same `backend` argument. For Antigravity it lists the output of
+`agy models`. Codex has no list command, so it shows the default from `~/.codex/config.toml`.
+
 ## How it works
 
 For each call the server starts `copilot -p` with `--output-format json` and reads the JSONL
@@ -119,25 +161,26 @@ calls with the same name pass the UUID again, which resumes the conversation wit
 history. Because the id is assigned up front, a session whose first turn timed out can still be
 resumed.
 
-Claude's context is not shared with Copilot, and the other way around. Only the prompt goes in
+Claude's context is not shared with the reviewer, and the other way around. Only the prompt goes in
 and the final answer comes out.
 
 ## Tools
 
 | Tool | What it does |
 | --- | --- |
-| `delegate_to_copilot` | Send a prompt to a named Copilot session |
-| `list_copilot_models` | List the models Claude can pick from, with your own notes |
-| `list_copilot_sessions` | List tracked sessions with id prefix, working directory, model and turn count |
-| `forget_copilot_session` | Drop a session so the next call with that name starts fresh |
+| `ask` | Send a prompt to a named session on Copilot, Codex or Antigravity |
+| `list_models` | List the models Claude can pick from, with your own notes |
+| `list_sessions` | List tracked sessions with id prefix, working directory, model and turn count |
+| `forget_session` | Drop a session so the next call with that name starts fresh |
 | `record_review_triage` | Record what the calling agent decided about a review's findings |
 
-### delegate_to_copilot
+### ask
 
 | Argument | Required | Description |
 | --- | --- | --- |
 | `session` | yes | Stable name per project and role, e.g. `my-app:reviewer` |
 | `prompt` | yes | The prompt to send |
+| `backend` | no | `copilot` (default), `codex` or `agy`. An existing session keeps its backend |
 | `workdir` | no | Absolute project path the session works on. Defaults to the server's working directory |
 | `model` | no | Model name Copilot understands, e.g. `gpt-5.4`. Omit for Copilot's automatic pick |
 | `timeoutMs` | no | Timeout in milliseconds, default 300000 |
@@ -173,7 +216,7 @@ Behavior worth knowing:
 ### record_review_triage
 
 Stores the calling agent's decision on each finding, keyed by the attempt id from
-`delegate_to_copilot`. A finding is `accepted`, `rejected`, `deferred` or `unknown`. An empty
+`ask`. A finding is `accepted`, `rejected`, `deferred` or `unknown`. An empty
 `findings` list means a clean review. Plan reviews can also pass `planBefore`, `planAfter` and
 `decisionsChanged`.
 
@@ -182,7 +225,7 @@ not whether the finding was correct. Calling it again for the same attempt recor
 the new record lists the ones it replaces in `supersedes`, so the latest record wins. A plan
 review triaged without `planBefore` or `planAfter` gets a warning.
 
-### list_copilot_models
+### list_models
 
 Lists the models Claude can choose from:
 
@@ -195,12 +238,12 @@ so it matches the CLI on your machine. Older CLIs that ship a JS bundle are read
 If neither works, a static list is used and the output says so. Plan limits still apply: if
 Copilot reports a model as unavailable, pick a different one.
 
-### list_copilot_sessions
+### list_sessions
 
 Lists every tracked session with its Copilot session id prefix, working directory, model and
 turn count.
 
-### forget_copilot_session
+### forget_session
 
 Removes a session from the server's tracking. The next delegation with the same name starts a
 fresh Copilot session. Copilot's own session files on disk are left alone; only the mapping in
@@ -208,7 +251,7 @@ fresh Copilot session. Copilot's own session files on disk are left alone; only 
 
 ## Review ledger
 
-Every `delegate_to_copilot` call is logged locally under `~/.copilot-mcp/ledger/attempts/<id>/`,
+Every `ask` call is logged locally under `~/.copilot-mcp/ledger/attempts/<id>/`,
 so you can measure what reviews find. Nothing leaves your machine.
 
 | File | Contents |
@@ -245,7 +288,8 @@ across exports, so only new findings need one.
 
 ## Configuration
 
-Everything lives in `~/.copilot-mcp/`. All of it is optional.
+Everything lives in `~/.copilot-mcp/`, named after the project's old name, copilot-mcp. All of it
+is optional.
 
 | File | Purpose |
 | --- | --- |
@@ -255,7 +299,7 @@ Everything lives in `~/.copilot-mcp/`. All of it is optional.
 | Environment variable | Purpose |
 | --- | --- |
 | `COPILOT_MCP_BIN` | Path to the `copilot` binary if it is not on `PATH` |
-| `COPILOT_MODEL` | Default model reported by `list_copilot_models` |
+| `COPILOT_MODEL` | Default model reported by `list_models` |
 | `COPILOT_HOME` | Copilot's config directory, default `~/.copilot` |
 
 ### Custom models (bring your own provider)
@@ -297,7 +341,7 @@ through `COPILOT_PROVIDER_TYPE`.
 
 ### Model notes
 
-The same file accepts an `annotations` map with a free-form note per model. `list_copilot_models`
+The same file accepts an `annotations` map with a free-form note per model. `list_models`
 shows these next to the models, so Claude can weigh cost and quality when it picks one:
 
 ```json
@@ -314,6 +358,23 @@ Annotated names that are not in the installed CLI's static catalog are listed se
 models (like `kimi-k3`) are account-level Copilot models and work even when absent from that
 catalog.
 
+### Backend defaults
+
+The `defaults` key in `~/.copilot-mcp/models.json` sets the model and effort per backend for calls
+that name none:
+
+```json
+{
+  "defaults": {
+    "codex": { "model": "gpt-5.4", "effort": "low" },
+    "agy": { "model": "gemini-4-neon-high" }
+  }
+}
+```
+
+A default model applies to new sessions. A resumed session keeps the model it started with.
+`list_models` shows the configured default for the backend you ask about.
+
 ## Troubleshooting
 
 - **`spawn copilot ENOENT`**: the CLI is not on the `PATH` that Claude Code sees. Install it or
@@ -321,11 +382,15 @@ catalog.
 - **Auth errors**: run `copilot login` in a terminal, and check that CLI access is enabled at
   https://github.com/settings/copilot.
 - **`Session "..." is bound to ...`**: the session was created for another directory. Use a new session
-  name, or call `forget_copilot_session` first.
+  name, or call `forget_session` first.
 - **`Session "..." already has a turn running`**: another turn on that session is still going. Wait for it or use a
   different session name.
-- **Model unavailable**: your plan may not include it. Call `list_copilot_models` and pick
+- **Model unavailable**: your plan may not include it. Call `list_models` and pick
   another.
+- **`Session "..." runs on agy, not codex`**: each session belongs to one backend. Use a new
+  session name for the other backend.
+- **Codex `usage limit`**: your ChatGPT plan's limit is used up. The ledger records the attempt
+  with `errorClass: "quota"`.
 
 ## Development
 

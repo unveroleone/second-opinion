@@ -236,7 +236,7 @@ function printPrompt(): void {
 Input: ${PENDING} (array of {key, kind, project, claim, note}). Read it all and classify every
 item yourself by reading it, not with keyword scripts. Write a JSON array of
 {"key", "category", "tag", "impact", "pitfall"} with one entry per input item, then run
-\`pnpm ledger import <that file>\` in the copilot-mcp repo.
+\`pnpm ledger import <that file>\` in the second-opinion repo.
 
 category, exactly one, the most specific that fits the root cause:
 ${Object.entries(CATEGORIES).map(([k, v]) => `- ${k}: ${v}`).join("\n")}

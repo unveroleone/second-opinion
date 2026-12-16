@@ -2,6 +2,12 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { BACKENDS, EFFORTS, type BackendId, type Effort } from "./backend.js";
+
+export interface BackendDefault {
+  model?: string;
+  effort?: Effort;
+}
 
 export interface CustomModel {
   name: string;
@@ -136,13 +142,37 @@ export function loadCustomModels(): CustomModel[] {
   }
 }
 
+/**
+ * Per-backend defaults from the "defaults" key of models.json, used when a call names no model
+ * or effort, e.g. { "codex": { "model": "gpt-5.4", "effort": "low" } }. Invalid entries are
+ * skipped rather than passed to the CLI.
+ */
+export function loadBackendDefaults(): Partial<Record<BackendId, BackendDefault>> {
+  let raw: unknown;
+  try {
+    raw = (JSON.parse(readFileSync(MODELS_FILE, "utf8")) as { defaults?: unknown }).defaults;
+  } catch {
+    return {};
+  }
+  if (!raw || typeof raw !== "object") return {};
+  const out: Partial<Record<BackendId, BackendDefault>> = {};
+  for (const backend of BACKENDS) {
+    const entry = (raw as Record<string, unknown>)[backend] as Record<string, unknown> | undefined;
+    if (!entry || typeof entry !== "object") continue;
+    const model = typeof entry.model === "string" && entry.model ? entry.model : undefined;
+    const effort = EFFORTS.includes(entry.effort as Effort) ? (entry.effort as Effort) : undefined;
+    if (model || effort) out[backend] = { model, effort };
+  }
+  return out;
+}
+
 export function getCustomModel(name: string): CustomModel | undefined {
   return loadCustomModels().find((m) => m.name === name);
 }
 
 /**
  * User notes on models (cost, quality, preference), keyed by model name.
- * Shown by list_copilot_models so Claude can weigh them when choosing.
+ * Shown by list_models so Claude can weigh them when choosing.
  */
 export function loadAnnotations(): Record<string, string> {
   try {
