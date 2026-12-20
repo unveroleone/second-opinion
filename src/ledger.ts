@@ -282,6 +282,7 @@ export interface AttemptMeta {
   timeoutMs: number | null;
   allowTools: string[];
   addDirs: string[];
+  fullAccess: boolean;
   attachments: string[];
   reviewKind: string | null;
   episode: string | null;
@@ -428,6 +429,7 @@ export async function beginAttempt(meta: AttemptMeta): Promise<Attempt> {
       timeoutMs: meta.timeoutMs,
       allowTools: meta.allowTools,
       addDirs: meta.addDirs,
+      fullAccess: meta.fullAccess,
       attachments: meta.attachments,
       reviewKind: meta.reviewKind,
       episode: meta.episode,

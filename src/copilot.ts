@@ -17,6 +17,11 @@ const SECRET_ENV_PATTERN = /KEY|TOKEN|SECRET|PASSWORD|HEADERS/i;
 export type CopilotCallOptions = CallOptions;
 export type CopilotCallResult = CallResult;
 
+// Copilot grants tools one by one with allowTools instead.
+export function unsupportedCopilotOptions(opts: CallOptions): string[] {
+  return opts.fullAccess ? ["fullAccess (use allowTools)"] : [];
+}
+
 export function buildArgs(
   opts: CopilotCallOptions,
   sessionId: string,

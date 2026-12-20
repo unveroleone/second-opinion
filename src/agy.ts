@@ -10,7 +10,8 @@ import { parseJsonLine, runProcess } from "./runner.js";
 
 // Antigravity CLI backend: `agy -p --output-format stream-json`, resumed with --conversation.
 // Plan mode plus --sandbox keeps it read-only; headless mode cannot ask for permission, so every
-// command not on the allow list is denied and reported back.
+// command not on the allow list is denied and reported back. Every part of a pipeline must match.
+// fullAccess drops the permission checks instead.
 
 const agyBin = () => process.env.SECOND_OPINION_AGY_BIN ?? "agy";
 
@@ -26,6 +27,9 @@ export function unsupportedAgyOptions(opts: CallOptions): string[] {
   const out: string[] = [];
   if (opts.attachments?.length) out.push("attachments");
   if (opts.maxAiCredits !== undefined) out.push("maxAiCredits");
+  // Rejected rather than trusted: whether deny rules still hold without permission checks is
+  // not documented.
+  if (opts.fullAccess && opts.denyTools?.length) out.push("denyTools together with fullAccess");
   return out;
 }
 
@@ -49,6 +53,9 @@ export function buildAgyArgs(opts: CallOptions): string[] {
     "--sandbox",
     "--settings", JSON.stringify(settings),
   ];
+  // Every command runs without a check. --sandbox does not stop writes or network access, so
+  // this session can change files; plan mode only keeps the edit tools away.
+  if (opts.fullAccess) args.push("--dangerously-skip-permissions");
   if (opts.sessionId) args.push("--conversation", opts.sessionId);
   if (opts.model) args.push("--model", opts.model);
   if (opts.effort) args.push("--effort", opts.effort);
@@ -166,8 +173,8 @@ export async function callAgy(opts: CallOptions): Promise<CallResult> {
         .join(", ");
       const message =
         `Antigravity was refused these actions in headless mode: ${denied}. ` +
-        "Put the diff or file contents into the prompt, or grant a read-only command with " +
-        'allowTools, e.g. "command(pnpm test)".';
+        "Put the diff or file contents into the prompt, grant a read-only command with " +
+        'allowTools, e.g. "command(pnpm test)", or pass fullAccess to skip permission checks.';
       // A refused tool call can end the turn with no answer and status SUCCESS; that is a
       // failed review, not an empty one.
       if (!response && messages.length === 0 && !result.sessionError) {

@@ -26,6 +26,8 @@ export interface CallOptions {
   denyTools?: string[];
   // Extra directories the session may read besides workdir.
   addDirs?: string[];
+  // Skip the backend's permission checks, so the session can run any command. Antigravity only.
+  fullAccess?: boolean;
   // Files (images, documents) attached to the prompt.
   attachments?: string[];
   maxAiCredits?: number;

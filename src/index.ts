@@ -6,7 +6,7 @@ import { z } from "zod";
 import { callAgy, listAgyModels, unsupportedAgyOptions } from "./agy.js";
 import { BACKENDS, EFFORTS, type BackendId, type CallOptions, type CallResult } from "./backend.js";
 import { callCodex, getCodexDefaultModel, unsupportedCodexOptions } from "./codex.js";
-import { callCopilot } from "./copilot.js";
+import { callCopilot, unsupportedCopilotOptions } from "./copilot.js";
 import { DEFAULT_TIMEOUT_MS, killAll } from "./runner.js";
 import {
   extractBuiltInModels,
@@ -69,7 +69,7 @@ function callBackend(backend: BackendId, opts: CallOptions): Promise<CallResult>
 function unsupportedOptions(backend: BackendId, opts: CallOptions): string[] {
   switch (backend) {
     case "copilot":
-      return [];
+      return unsupportedCopilotOptions(opts);
     case "codex":
       return unsupportedCodexOptions(opts);
     case "agy":
@@ -114,7 +114,8 @@ server.registerTool(
       "Sessions are bound to one working directory; pass workdir as the absolute project " +
       "path. Without allowTools the session cannot modify files or run arbitrary commands " +
       "(read-only review posture). Codex always runs read-only. Antigravity runs in plan mode " +
-      "with a small allow list of read-only commands; allowTools adds command rules to it. " +
+      "with a small allow list of read-only commands; allowTools adds command rules to it, and " +
+      "fullAccess lifts the list so it can run any command, including ones that write. " +
       "Options a backend cannot honor are rejected. Calls on a session that already has a turn running " +
       "are rejected; sessions are single-writer. Different session names run in parallel.",
     inputSchema: {
@@ -160,6 +161,14 @@ server.registerTool(
         .array(z.string())
         .optional()
         .describe("Extra absolute directories the session may access besides workdir."),
+      fullAccess: z
+        .boolean()
+        .optional()
+        .describe(
+          "Antigravity only: skip permission checks for this turn, so the reviewer can run any " +
+            "command (pipelines, builds, tests) instead of the read-only allow list. Its sandbox " +
+            "does not stop writes or network access, so only pass it when the user wants that.",
+        ),
       attachments: z
         .array(z.string())
         .optional()
@@ -199,7 +208,7 @@ server.registerTool(
   async (
     {
       session, prompt, backend: requestedBackend, model, workdir, timeoutMs, allowTools, effort,
-      denyTools, addDirs, attachments, maxAiCredits, reviewKind, episode, pass, author,
+      denyTools, addDirs, fullAccess, attachments, maxAiCredits, reviewKind, episode, pass, author,
     },
     extra,
   ) => {
@@ -227,6 +236,7 @@ server.registerTool(
       allowTools,
       denyTools,
       addDirs,
+      fullAccess,
       attachments,
       maxAiCredits,
       timeoutMs,
@@ -291,6 +301,7 @@ server.registerTool(
         timeoutMs: timeoutMs ?? null,
         allowTools: allowTools ?? [],
         addDirs: addDirs ?? [],
+        fullAccess: fullAccess ?? false,
         attachments: attachments ?? [],
         reviewKind: reviewKind ?? null,
         episode: episode ?? null,

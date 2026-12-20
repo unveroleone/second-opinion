@@ -23,6 +23,7 @@ export function unsupportedCodexOptions(opts: CallOptions): string[] {
   if (opts.denyTools?.length) out.push("denyTools");
   if (opts.addDirs?.length) out.push("addDirs (the read-only sandbox already reads the whole disk)");
   if (opts.maxAiCredits !== undefined) out.push("maxAiCredits");
+  if (opts.fullAccess) out.push("fullAccess (Codex runs read-only)");
   return out;
 }
 
