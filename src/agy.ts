@@ -9,15 +9,20 @@ import {
 import { parseJsonLine, runProcess } from "./runner.js";
 
 // Antigravity CLI backend: `agy -p --output-format stream-json`, resumed with --conversation.
-// Plan mode plus --sandbox keeps it read-only; headless mode cannot ask for permission, so every
-// command not on the allow list is denied and reported back. Every part of a pipeline must match.
-// fullAccess drops the permission checks instead.
+// A deny rule on write_file keeps the edit tools away; headless mode cannot ask for permission, so
+// every command not on the allow list is denied and reported back. Every part of a pipeline must
+// match. fullAccess drops the permission checks for commands; deny rules still hold. Plan mode is
+// not used: it makes the model draft an implementation plan and ask for approval instead of
+// answering.
+
+// Blocks edit_file and write_file, also under --dangerously-skip-permissions.
+const NO_FILE_WRITES = "write_file(*)";
 
 const agyBin = () => process.env.SECOND_OPINION_AGY_BIN ?? "agy";
 
 // Commands a reviewer needs to look at the change. Prefix rules in agy's syntax, so arguments
 // are not checked: find (-delete, -exec) and sed (w) are left out because they can write. git
-// diff and git show can still write with --output; plan mode and --sandbox are the other guard.
+// diff and git show can still write with --output.
 const READ_ONLY_COMMANDS = [
   "git diff", "git log", "git show", "git status", "git blame", "git ls-files",
   "cat", "head", "tail", "ls", "wc", "rg", "grep",
@@ -27,9 +32,6 @@ export function unsupportedAgyOptions(opts: CallOptions): string[] {
   const out: string[] = [];
   if (opts.attachments?.length) out.push("attachments");
   if (opts.maxAiCredits !== undefined) out.push("maxAiCredits");
-  // Rejected rather than trusted: whether deny rules still hold without permission checks is
-  // not documented.
-  if (opts.fullAccess && opts.denyTools?.length) out.push("denyTools together with fullAccess");
   return out;
 }
 
@@ -38,23 +40,21 @@ export function buildAgyArgs(opts: CallOptions): string[] {
     permissions: {
       // allowTools and denyTools take agy rules, e.g. "command(pnpm test)".
       allow: [...READ_ONLY_COMMANDS, ...(opts.allowTools ?? [])],
-      deny: opts.denyTools ?? [],
+      deny: [NO_FILE_WRITES, ...(opts.denyTools ?? [])],
     },
   };
-  // The prompt is data: a leading "/" must not run a slash command or skill. Not done with
-  // --disable-slash-commands, because that flag silently turns plan mode off.
+  // The prompt is data: a leading "/" must not run a slash command or skill.
   const prompt = /^\s*\//.test(opts.prompt)
     ? `The request follows on the next line.\n${opts.prompt}`
     : opts.prompt;
   const args = [
     "-p", prompt,
     "--output-format", "stream-json",
-    "--mode", "plan",
     "--sandbox",
     "--settings", JSON.stringify(settings),
   ];
   // Every command runs without a check. --sandbox does not stop writes or network access, so
-  // this session can change files; plan mode only keeps the edit tools away.
+  // this session can change files through the shell; only the edit tools stay denied.
   if (opts.fullAccess) args.push("--dangerously-skip-permissions");
   if (opts.sessionId) args.push("--conversation", opts.sessionId);
   if (opts.model) args.push("--model", opts.model);

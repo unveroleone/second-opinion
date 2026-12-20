@@ -134,25 +134,26 @@ place and `pnpm ledger report` compares them.
 A session keeps the backend it was created with. Calling it with another backend is an error;
 use a separate session name per backend, e.g. `my-app:reviewer-codex`.
 
-Codex always runs read-only. Antigravity runs in plan mode with a short allow list of
-read-only commands:
+Codex always runs read-only. Antigravity cannot use its edit tools and has a short allow list
+of read-only commands:
 
 | | Codex | Antigravity |
 | --- | --- | --- |
 | Command | `codex exec --json`, resumed with `codex exec resume` | `agy -p --output-format stream-json`, resumed with `--conversation` |
-| Read-only | `--sandbox read-only` plus `-c sandbox_mode="read-only"` on every turn, since `exec resume` has no sandbox flag and would otherwise use the mode from `~/.codex/config.toml` | `--mode plan --sandbox`; a prompt that starts with `/` gets a lead-in line so it cannot run a slash command |
+| Read-only | `--sandbox read-only` plus `-c sandbox_mode="read-only"` on every turn, since `exec resume` has no sandbox flag and would otherwise use the mode from `~/.codex/config.toml` | `--sandbox` plus a `write_file(*)` deny rule, which blocks its edit and write tools. Plan mode is not used, because it makes the model draft a plan and ask for approval instead of answering. A prompt that starts with `/` gets a lead-in line so it cannot run a slash command |
 | Commands | Any read-only command, inside the sandbox | Only an allow list: `git diff`, `git log`, `git show`, `cat`, `rg` and similar. The rules match a prefix, not the arguments, so `find` and `sed` are left out, and every part of a pipeline must match. Add more with `allowTools`, e.g. `["command(pnpm test)"]`; a rule you add there can grant a command that writes. `fullAccess` lifts the list |
 | Usage | Tokens per turn | Tokens per turn |
-| Not supported | `allowTools`, `denyTools`, `addDirs`, `fullAccess`, `maxAiCredits` | `attachments`, `maxAiCredits`, `denyTools` together with `fullAccess` |
+| Not supported | `allowTools`, `denyTools`, `addDirs`, `fullAccess`, `maxAiCredits` | `attachments`, `maxAiCredits` |
 
 Options a backend cannot honor are rejected, not ignored. Headless Antigravity cannot ask for
 permission, so it refuses any command outside the allow list. When that leaves the turn without
 an answer, `ask` returns an error naming the refused actions, even though agy reports success.
 
 To let Antigravity run any command, for example a pipeline through `xargs`, a build or the
-tests, pass `fullAccess: true`. That adds `--dangerously-skip-permissions` for the turn. Plan
-mode stays on, but `--sandbox` does not stop writes or network access, so the reviewer can change
-files. The flag applies to one turn and is recorded in the review ledger.
+tests, pass `fullAccess: true`. That adds `--dangerously-skip-permissions` for the turn. Deny
+rules still hold, so the edit tools stay blocked and `denyTools` still works, but `--sandbox`
+does not stop writes or network access, so the reviewer can change files through the shell. The
+flag applies to one turn and is recorded in the review ledger.
 
 `list_models` takes the same `backend` argument. For Antigravity it lists the output of
 `agy models`. Codex has no list command, so it shows the default from `~/.codex/config.toml`.

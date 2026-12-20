@@ -113,8 +113,8 @@ server.registerTool(
       "findings. Use a stable name per project and role, e.g. \"my-app:reviewer\". " +
       "Sessions are bound to one working directory; pass workdir as the absolute project " +
       "path. Without allowTools the session cannot modify files or run arbitrary commands " +
-      "(read-only review posture). Codex always runs read-only. Antigravity runs in plan mode " +
-      "with a small allow list of read-only commands; allowTools adds command rules to it, and " +
+      "(read-only review posture). Codex always runs read-only. Antigravity cannot use its edit " +
+      "tools and has a small allow list of read-only commands; allowTools adds command rules to it, and " +
       "fullAccess lifts the list so it can run any command, including ones that write. " +
       "Options a backend cannot honor are rejected. Calls on a session that already has a turn running " +
       "are rejected; sessions are single-writer. Different session names run in parallel.",
