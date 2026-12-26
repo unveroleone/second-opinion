@@ -1,0 +1,3 @@
+# esbuild (through tsx) works without its install script; pnpm fails the install until this is decided.
+allowBuilds:
+  esbuild: false
