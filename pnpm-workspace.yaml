@@ -1,0 +1,7 @@
+# esbuild (through tsx) works without its install script; pnpm fails the install until this is decided.
+allowBuilds:
+  esbuild: false
+
+# 2.2 needs Node 22.12, this package supports Node 20. Remove once engines moves up.
+overrides:
+  "@hono/node-server": "~2.1.6"
